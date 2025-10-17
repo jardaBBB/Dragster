@@ -8,4 +8,4 @@ festival da robótica.
 ## Installation
 1. Clone the repo:
    ```bash
-   git clone [https://github.com/yourusername/project-name.git](https://github.com/jardaBBB/Dragster.git)
+   git clone https://github.com/jardaBBB/Dragster.git
