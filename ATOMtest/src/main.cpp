@@ -99,17 +99,18 @@ void setup() {
   xTaskCreatePinnedToCore(
     ControlTask,          // Task function
     "ControlTask",        // Task name
-    4096,              // Stack size
-    NULL,              // Task parameters
-    3,                 // Task priority
+    4096,                 // Stack size
+    NULL,                 // Task parameters
+    3,                    // Task priority
     &controlTaskHandle,   // Task handle
-    1                  // Run on core 0
+    1                     // Run on core 1
   );
 }
 
 // ---------------- Pixy2 Task ----------------
 void PixyTask(void *parameter) {
   for (;;) {
+    Serial.printf("pulses: %d\r\n", pulseCount);
     // Read Pixy2 line features
     pixy.line.getMainFeatures();
 
@@ -135,9 +136,9 @@ void ControlTask(void *parameter) {
   int x0, x1, numVectors;
 
   // ------------------- PID parameters -------------------
-  float Kp = 10; // 2.5 (3.5 a 100) (4.5 a 120) (5.5 a 140) (6.5 a 160) (7.5 a 180) (8.7 a 200)
-  float Ki = 1.87;// 1 <= 120 (1.5 a 140) (1.73 a 160) (1.77 a 180) (1.78 a 200)
-  float Kd = 0.0015;//0.0001; // 0.1 // 0.001 a 200
+  float Kp = 2.5; // 2.5(2.5 a 80) (3.5 a 100) (4.5 a 120) (5.5 a 140) (6.5 a 160) (7.5 a 180) (8.7 a 200) (10 a 255)
+  float Ki = 0.99;// 1 <= 120 (1.05 a 80) (1.5 a 140) (1.73 a 160) (1.77 a 180) (1.78 a 200) (1.87 a 255)
+  float Kd = 0.0007;//0.0001; (0.0006 a 80) // 0.1 // 0.001 a 200 // 0.0015 a 255
 
   int error = 0;
   int previousError = 0;
@@ -147,13 +148,32 @@ void ControlTask(void *parameter) {
   bool anda = false;
 
   int x = 0; // saves LDR reading
-
+  /*
+   * uma volta de roda equivale a três voltas do eixo do carro,
+   * tendo um disco magnetico de 20 pulsos no eixo carro equivale 
+   * a 60 pulsos por volta de roda.
+   * 
+   * - Diametro da roda ~7cm
+   * - P = 2*pi*r
+   * - perimetro da roda = ~21.99cm
+   *  
+   * Voltas da roda para completar 10m:
+   * 10/0.2199 = ~ 46voltas
+   * 
+   * Pulsos para os 10m:
+   * 30*46 = 2760 pulsos 
+   * 
+   */
+  /*uma volta de roda equivale a três voltas do eixo do carro*/
   const float wheelCircumference = 0.2199; // Circumference of the wheel in meters
-  int speed = 255; // Base speed of the car 80 esta bom 100 tambem 120
+  int speed = 80; // Base speed of the car 80 esta bom 100 tambem 120  | actual -> 255
+  uint32_t accelerator_interval = 0;
 
   int servo_position = 98; // Initial servo position
 
   float h = 0.001; // Time step for PID control
+
+  pixy.setLamp(1, 1); // double check
 
   int i = 0;
 
@@ -165,10 +185,9 @@ void ControlTask(void *parameter) {
       numVectors = shared_numVectors;
 
       // Stop condition
-      if (shared_y1 > 34) {
+      if (pulseCount >= 3120) {
         ledcWrite(Channel_14, 0); // Stop motors
         ledcWrite(Channel_15, 0);
-        //Serial.println("pipi parou!!!!");
         trava = true;
       }
       xSemaphoreGive(pixyDataMutex); // Release the mutex
@@ -176,22 +195,28 @@ void ControlTask(void *parameter) {
 
 
     if (analogRead(ldr) >= 3700) { // LDR reading
+      //accelerator_interval = millis();
       anda = true;
+      pulseCount = 0; // reset counter when the light is on
     }
 
 
     if (numVectors > 0 && !trava && anda) {
       //error = 39 - x1;
-      if(x1 < 38 || x1> 40){
-        
+      if(x1 < 38 || x1> 40){        
         error = 39 - x1;
-        //Serial.println("ENTROU FILHA DA PUTA");
       }
 
-      Serial.print("x1: ");
-      Serial.print(x1);
-      Serial.print(" Error: ");
-      Serial.println(error);
+      // aceleration condition
+      //if(millis() - accelerator_interval >= 200 && speed < 255){ // until max_speed is reached
+      //  speed += 10;
+      //  accelerator_interval = millis();
+      //}
+
+      //Serial.print("x1: ");
+      //Serial.print(x1);
+      //Serial.print(" Error: ");
+      //Serial.println(error);
 
 
 
@@ -206,9 +231,9 @@ void ControlTask(void *parameter) {
 
 
 
-      servo_position = constrain(servo_position, 91, 103);
+      servo_position = constrain(servo_position, 92, 102);  //(servo_position, 91, 103)
 
-      int invServo = map(servo_position, 91, 103, 103, 91); // Invert the servo position for the other direction
+      int invServo = map(servo_position, 92, 102, 102, 92); // Invert the servo position for the other direction // (servo_position, 91, 103, 103, 91)
 
       servo.write(invServo); 
 
@@ -221,13 +246,6 @@ void ControlTask(void *parameter) {
       //}
       ledcWrite(Channel_14, speed); // Adjust channel 14 (R_PWM)
       ledcWrite(Channel_15, 0);                  // Stop channel 15 (L_PWM)
-
-      //if (i == 0){
-      //  x = millis(); // Get the current time in microseconds
-      //  Serial.print("Time: ");
-      //  Serial.println(x); // Print the time
-      //  i == 1;
-      //}
 
     }
     //if (i == 0){
