@@ -5,14 +5,30 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/semphr.h>
+#include <WiFi.h>
+#include <PubSubClient.h>
+
+/* libraries for OTA */
+#include <AsyncTCP.h>
+#include <ESPAsyncWebServer.h>
+#include <ElegantOTA.h>
+
 
 Pixy2 pixy;
 Servo servo;
 
+AsyncWebServer server(80); // AsyncWebSever object created on port 80
+
+WiFiClient espClient; // wifi object
+
+// ---------------- WIFI Connection ----------------
+const char* ssid = "Casa_Bento_EXT";  // AtomJarda
+const char* password = "bentocasa";   //123456789
+
 // ---------------- pins for sensors and motor ----------------
 const int servo_pin = 26; // Servo pin
 const int hallSensorPin = 35; // Hall sensor pin
-int ldr = 15;
+int ldr = 34;
 
 //-------------------- driver pins --------------------
 const int BST_LPwm = 32;    // Left PWM pin
@@ -34,6 +50,28 @@ volatile int pulseCount = 0; // Number of pulses counted
 void countPulses() {
   pulseCount++;
 }
+
+/* ####### function to connect the ESP32 to router ####### */
+void setup_wifi(){
+  delay(10);
+  // We start by connecting to a WiFi network
+  Serial.println();
+  Serial.print("Connecting to ");
+  Serial.println();
+  WiFi.mode(WIFI_MODE_STA);
+  WiFi.begin(ssid, password);
+
+  while (WiFi.status() != WL_CONNECTED){
+    delay(500);
+    Serial.println(".");
+  }
+
+  Serial.println("");
+  Serial.println("WiFi Connected");
+  Serial.println("IP address: ");
+  Serial.println(WiFi.localIP());
+}
+/* ####################################################### */
 
 // ---------------- Shared variables for Pixy2 data ----------------
 volatile int shared_x0 = 0;
@@ -84,6 +122,21 @@ void setup() {
   // Create mutex for shared data
   pixyDataMutex = xSemaphoreCreateMutex();
 
+  setup_wifi(); // setup wifi
+//################## OTA ###############################
+    // handle client requests
+  server.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
+    request->send(200, "test/plain", "Hi! I am ESP32.");
+  });
+
+  // initialization of web server
+  server.begin();
+  Serial.println("HTTP server started");
+
+  // Start ElegantOTA
+  ElegantOTA.begin(&server);
+//###################################################### 
+
   // Create Pixy2 task
   xTaskCreatePinnedToCore(
     PixyTask,          // Task function
@@ -110,9 +163,11 @@ void setup() {
 // ---------------- Pixy2 Task ----------------
 void PixyTask(void *parameter) {
   for (;;) {
-    Serial.printf("pulses: %d\r\n", pulseCount);
+    //Serial.printf("pulses: %d\r\n", pulseCount);
     // Read Pixy2 line features
     pixy.line.getMainFeatures();
+
+    ElegantOTA.loop();
 
     // Lock the mutex before updating shared variables
     if (xSemaphoreTake(pixyDataMutex, pdMS_TO_TICKS(1))) {
@@ -136,9 +191,14 @@ void ControlTask(void *parameter) {
   int x0, x1, numVectors;
 
   // ------------------- PID parameters -------------------
-  float Kp = 2.5; // 2.5(2.5 a 80) (3.5 a 100) (4.5 a 120) (5.5 a 140) (6.5 a 160) (7.5 a 180) (8.7 a 200) (10 a 255)
-  float Ki = 0.99;// 1 <= 120 (1.05 a 80) (1.5 a 140) (1.73 a 160) (1.77 a 180) (1.78 a 200) (1.87 a 255)
-  float Kd = 0.0007;//0.0001; (0.0006 a 80) // 0.1 // 0.001 a 200 // 0.0015 a 255
+  /*
+  *Kp = 2.5
+  *Ki = 0.99
+  *Kd = 0.0007
+  */
+  float Kp = 10; // 2.5(2.5 a 80) (3.5 a 100) (4.5 a 120) (5.5 a 140) (6.5 a 160) (7.5 a 180) (8.7 a 200) (10 a 255)
+  float Ki = 1.87;// 1 <= 120 (1.05 a 80) (1.5 a 140) (1.73 a 160) (1.77 a 180) (1.78 a 200) (1.87 a 255)
+  float Kd = 0.0015;//0.0001; (0.0006 a 80) // 0.1 // 0.001 a 200 // 0.0015 a 255
 
   int error = 0;
   int previousError = 0;
@@ -153,21 +213,27 @@ void ControlTask(void *parameter) {
    * tendo um disco magnetico de 20 pulsos no eixo carro equivale 
    * a 60 pulsos por volta de roda.
    * 
-   * - Diametro da roda ~7cm
+   * - Diametro da roda ~6.5cm
    * - P = 2*pi*r
-   * - perimetro da roda = ~21.99cm
+   * - perimetro da roda = ~20.42cm
    *  
-   * Voltas da roda para completar 10m:
+   * Voltas da roda para completar 10m: (em teste 8.8m)
+   * 8.8/0.2042 = ~ 43voltas
    * 10/0.2199 = ~ 46voltas
    * 
+   * (em teste 8.8m)
+   * 60*43 = 2580 pulsos
    * Pulsos para os 10m:
-   * 30*46 = 2760 pulsos 
+   * 60*46 = 2760 pulsos 
    * 
    */
   /*uma volta de roda equivale a três voltas do eixo do carro*/
   const float wheelCircumference = 0.2199; // Circumference of the wheel in meters
-  int speed = 80; // Base speed of the car 80 esta bom 100 tambem 120  | actual -> 255
-  uint32_t accelerator_interval = 0;
+  int speed = 75; // Base speed of the car 80 esta bom 100 tambem 120  | actual -> 255
+  uint8_t brakespeed = 255;
+  uint32_t accelerator_interval = 0; // variavel de elapsed_time para fazer arranque progressivo
+  uint32_t brake_interval = 0;
+  bool Brake = false; // brake variavel
 
   int servo_position = 98; // Initial servo position
 
@@ -175,7 +241,7 @@ void ControlTask(void *parameter) {
 
   pixy.setLamp(1, 1); // double check
 
-  int i = 0;
+  uint8_t Bcount = 0;
 
   for (;;) {
     // Lock the mutex before reading shared variables
@@ -184,34 +250,71 @@ void ControlTask(void *parameter) {
       x1 = shared_x1;
       numVectors = shared_numVectors;
 
-      // Stop condition
-      if (pulseCount >= 3120) {
-        ledcWrite(Channel_14, 0); // Stop motors
-        ledcWrite(Channel_15, 0);
+      // ----------------- Stop condition -----------------
+      if (pulseCount >= 2380) {
+        if(!trava){
+          brake_interval = millis();
+        }
+
+        if(millis() - brake_interval >= 100){
+          switch (Bcount){
+          case 0:
+            brakespeed = 0;
+            Bcount++;
+            break;
+
+          case 1:
+            brakespeed = 255;
+            Bcount++;
+            break;
+
+          case 2:
+            brakespeed = 0;
+            Bcount++;
+            break;
+
+          case 3:
+            brakespeed = 255;
+            Bcount++;
+            break;
+          
+          default:
+            brakespeed = 0;
+            break;
+          }
+          //brakespeed = 0;
+          brake_interval = millis();
+        }
+
+        ledcWrite(Channel_14, 0);     // Stop motor
+        ledcWrite(Channel_15, brakespeed); // Reverse motor to brake
+        speed = 0;
         trava = true;
       }
       xSemaphoreGive(pixyDataMutex); // Release the mutex
     }
 
-
-    if (analogRead(ldr) >= 3700) { // LDR reading
-      //accelerator_interval = millis();
+    //Serial.println(analogRead(ldr));
+    if (analogRead(ldr) >= 3900) { // LDR reading
+      accelerator_interval = millis();
       anda = true;
       pulseCount = 0; // reset counter when the light is on
     }
 
 
-    if (numVectors > 0 && !trava && anda) {
+    if (numVectors > 0 && anda) {
       //error = 39 - x1;
       if(x1 < 38 || x1> 40){        
         error = 39 - x1;
       }
 
       // aceleration condition
-      //if(millis() - accelerator_interval >= 200 && speed < 255){ // until max_speed is reached
-      //  speed += 10;
-      //  accelerator_interval = millis();
-      //}
+      if(speed < 250 && !trava){
+        if(millis() - accelerator_interval >= 10){ // until max_speed is reached
+          speed += 10;
+          accelerator_interval = millis();
+        }
+      }
 
       //Serial.print("x1: ");
       //Serial.print(x1);
@@ -225,11 +328,6 @@ void ControlTask(void *parameter) {
       //servo_position = antPosition + (Kp + h*Ki)*error + Kd*(error - previousError) - Kp*previousError; //estabelece o novo duty
       servo_position = antPosition + (Kp + h*Ki)*error - Kp*previousError + Kd * ((error - previousError)/h); //estabelece o novo duty
       previousError = error;            // guarda o erro anterior
-
-      Serial.print("Servo Position: ");
-      Serial.println(servo_position);
-
-
 
       servo_position = constrain(servo_position, 92, 102);  //(servo_position, 91, 103)
 
