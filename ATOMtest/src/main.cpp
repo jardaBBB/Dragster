@@ -196,7 +196,7 @@ void ControlTask(void *parameter) {
   *Ki = 0.99
   *Kd = 0.0007
   */
-  float Kp = 10; // 2.5(2.5 a 80) (3.5 a 100) (4.5 a 120) (5.5 a 140) (6.5 a 160) (7.5 a 180) (8.7 a 200) (10 a 255)
+  float Kp = 11; // 2.5(2.5 a 80) (3.5 a 100) (4.5 a 120) (5.5 a 140) (6.5 a 160) (7.5 a 180) (8.7 a 200) (10 a 255)
   float Ki = 1.87;// 1 <= 120 (1.05 a 80) (1.5 a 140) (1.73 a 160) (1.77 a 180) (1.78 a 200) (1.87 a 255)
   float Kd = 0.0015;//0.0001; (0.0006 a 80) // 0.1 // 0.001 a 200 // 0.0015 a 255
 
@@ -221,7 +221,9 @@ void ControlTask(void *parameter) {
    * 8.8/0.2042 = ~ 43voltas
    * 10/0.2199 = ~ 46voltas
    * 
-   * (em teste 8.8m)
+   * (em testes com rodas de 10Cm D):
+   * 1680 pulsos
+   * (em testes 8.8m)
    * 60*43 = 2580 pulsos
    * Pulsos para os 10m:
    * 60*46 = 2760 pulsos 
@@ -229,8 +231,8 @@ void ControlTask(void *parameter) {
    */
   /*uma volta de roda equivale a três voltas do eixo do carro*/
   const float wheelCircumference = 0.2199; // Circumference of the wheel in meters
-  int speed = 75; // Base speed of the car 80 esta bom 100 tambem 120  | actual -> 255
-  uint8_t brakespeed = 255;
+  int speed = 85; // Base speed of the car 80 esta bom 100 tambem 120  | actual -> 255
+  uint8_t brakespeed = 90;
   uint32_t accelerator_interval = 0; // variavel de elapsed_time para fazer arranque progressivo
   uint32_t brake_interval = 0;
   bool Brake = false; // brake variavel
@@ -256,7 +258,7 @@ void ControlTask(void *parameter) {
           brake_interval = millis();
         }
 
-        if(millis() - brake_interval >= 100){
+        if(millis() - brake_interval >= 20){
           switch (Bcount){
           case 0:
             brakespeed = 0;
@@ -264,7 +266,7 @@ void ControlTask(void *parameter) {
             break;
 
           case 1:
-            brakespeed = 255;
+            brakespeed = 90;
             Bcount++;
             break;
 
@@ -274,7 +276,7 @@ void ControlTask(void *parameter) {
             break;
 
           case 3:
-            brakespeed = 255;
+            brakespeed = 90;
             Bcount++;
             break;
           
@@ -282,7 +284,6 @@ void ControlTask(void *parameter) {
             brakespeed = 0;
             break;
           }
-          //brakespeed = 0;
           brake_interval = millis();
         }
 
